@@ -134,3 +134,8 @@ export function jobFileOrderCode(row) {
 export function jobFileOriginalFilename(row) {
   return row?.originalFilename || '-';
 }
+
+/** 使用服务端提供的展示位置，卷内定位键仅供后台读取。 */
+export function jobStorageLocation(row) {
+  return row?.storageLocation || '—';
+}

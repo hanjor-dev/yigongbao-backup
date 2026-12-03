@@ -1,5 +1,7 @@
 package com.yigongbao.backup.admin;
 
+import com.yigongbao.backup.storage.archive.ArchiveDiagnostics;
+
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.yigongbao.backup.common.time.BusinessClock;
 import com.yigongbao.backup.common.time.BusinessTimeCodec;
@@ -167,7 +169,7 @@ public class AdminOverviewService {
         String cleanupLastRun=lastRunStatus(cleanup==null?null:cleanup.status());
         String cleanupState=automationState(cleanupScheduleState,cleanupLastRun);
         AdminOverviewView.AutomationItem cleanupItem=new AdminOverviewView.AutomationItem(cleanupState,cleanupScheduleState,cleanupLastRun,cleanupEnabled,null,
-                null,cleanupHours,"HOURS",null,cleanup==null?null:cleanup.failureMessage(),
+                null,cleanupHours,"HOURS",null,AdminOverviewActivityService.failureSummary(cleanup),
                 cleanup==null?null:cleanup.requestedAt(),cleanup!=null&&"SUCCEEDED".equals(cleanup.status())?cleanup.finishedAt():null,null,
                 cleanupConfigValid?(cleanupEnabled?(cleanup==null?"尚无云端清理任务":"最近云端清理任务 #"+cleanup.jobId()):"管理员已停用"):"云端清理配置缺失或非法","cleanup",Map.of());
         List<AdminOverviewView.DataQualityMessage> configQuality=new ArrayList<>();
@@ -221,7 +223,7 @@ public class AdminOverviewService {
         archives.stream().filter(Objects::nonNull).filter(a->List.of("PREPARE_FAILED","VERIFY_FAILED","COMMIT_FAILED").contains(a.getPhase()))
                 .collect(java.util.stream.Collectors.toMap(VolumeArchiveEntity::getSourceVolumeId,a->a,(a,b)->n(a.getId())>=n(b.getId())?a:b))
                 .values().stream().filter(a->{StorageVolumeEntity v=volumeById.get(a.getSourceVolumeId());return v!=null&&"REPAIR_REQUIRED".equals(v.getOperationStatus());})
-                .forEach(a->out.add(new AdminOverviewAlertService.CurrentArchiveIssue("VOLUME_ARCHIVE_REPAIR_REQUIRED","封存失败且存储卷需要修复",safe(a.getFailureMessage(),"请处理最新封存失败并修复存储卷"),"VOLUME_ARCHIVE",String.valueOf(a.getId()),"cold-storage")));
+                .forEach(a->out.add(new AdminOverviewAlertService.CurrentArchiveIssue("VOLUME_ARCHIVE_REPAIR_REQUIRED","封存失败且存储卷需要修复",safe(ArchiveDiagnostics.forDisplay(a.getFailureMessage()),"请处理最新封存失败并修复存储卷"),"VOLUME_ARCHIVE",String.valueOf(a.getId()),"cold-storage")));
         archives.stream().filter(this::activeArchive).forEach(a->{StorageVolumeEntity source=volumeById.get(a.getSourceVolumeId());if(!validArchiveSource(source,a)){String type=source==null?"VOLUME_ARCHIVE":"STORAGE_VOLUME";String id=String.valueOf(source==null?a.getId():source.getId());String route=source==null?"cold-storage":"storage-volumes";out.add(new AdminOverviewAlertService.CurrentArchiveIssue("VOLUME_ARCHIVE_STATE_INCONSISTENT","封存操作状态不一致","活动封存尝试的源卷未保持只读封存保护状态",type,id,route));}StorageVolumeEntity guard=volumeById.get(a.getSuccessorVolumeId());if(!validArchiveGuard(guard,a)){String type=guard==null?"VOLUME_ARCHIVE":"STORAGE_VOLUME";String id=String.valueOf(guard==null?a.getId():guard.getId());String route=guard==null?"cold-storage":"storage-volumes";out.add(new AdminOverviewAlertService.CurrentArchiveIssue("VOLUME_ARCHIVE_STATE_INCONSISTENT","封存操作状态不一致","活动封存尝试缺少合法的热备在线保障卷",type,id,route));}});
         volumes.stream().filter(v->"ARCHIVE_GUARD".equals(v.getOperationStatus())).forEach(v->{VolumeArchiveEntity a=archiveById.get(v.getOperationRefId());if(!validArchiveGuard(v,a))out.add(new AdminOverviewAlertService.CurrentArchiveIssue("VOLUME_ARCHIVE_STATE_INCONSISTENT","封存操作状态不一致","存储卷的封存保护引用与当前活动封存尝试不匹配","STORAGE_VOLUME",String.valueOf(v.getId()),"storage-volumes"));});
         return List.copyOf(out);

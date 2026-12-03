@@ -10,6 +10,8 @@ import com.yigongbao.backup.order.OrderPackageEntity;
 import com.yigongbao.backup.order.OrderPackageMapper;
 import com.yigongbao.backup.order.OrderSnapshotEntity;
 import com.yigongbao.backup.order.OrderSnapshotMapper;
+import com.yigongbao.backup.order.SnapshotDisplay;
+import org.springframework.beans.BeanUtils;
 import com.yigongbao.backup.storage.volume.StorageVolumeMapper;
 import com.yigongbao.backup.backup.BackupStageEntity;
 import com.yigongbao.backup.backup.BackupStageMapper;
@@ -309,7 +311,7 @@ public class PersistentJobService {
         if (orderMapper == null) throw new IllegalStateException("任务订单明细持久化未配置");
         List<JobOrderEntity> rows = orderMapper.selectList(Wrappers.<JobOrderEntity>lambdaQuery().eq(JobOrderEntity::getJobId, jobId)
                 .orderByAsc(JobOrderEntity::getId));
-        return projectDegradedEligibility(jobId, enrichPackageBytes(enrichSnapshotCompleteness(jobId, rows)));
+        return projectDegradedEligibility(jobId, enrichPackageBytes(enrichSnapshotCompleteness(jobId, rows, false)));
     }
 
     /** 分页读取任务订单明细，并回填已生成订单 ZIP 的实际容量。 */
@@ -320,7 +322,7 @@ public class PersistentJobService {
                 Wrappers.<JobOrderEntity>lambdaQuery().eq(JobOrderEntity::getJobId, jobId)
                         .orderByAsc(JobOrderEntity::getId));
         return new JobOrderPage(projectDegradedEligibility(jobId,
-                enrichPackageBytes(enrichSnapshotCompleteness(jobId, page.getRecords()))), page.getTotal(), page.getCurrent(),
+                enrichPackageBytes(enrichSnapshotCompleteness(jobId, page.getRecords(), true))), page.getTotal(), page.getCurrent(),
                 page.getSize(), page.getPages());
     }
 
@@ -385,35 +387,43 @@ public class PersistentJobService {
 
     /** 为当前文件页补充订单编号和原始文件名，避免前端展示内部订单ID或自行猜测路径。 */
     private List<JobFileEntity> enrichTaskFileDisplay(long jobId, List<JobFileEntity> rows) {
-        rows = enrichCurrentVolumes(rows);
         if (rows == null || rows.isEmpty()) return rows;
-        rows.forEach(row -> row.setOriginalFilename(originalFilename(row)));
-        if (orderMapper == null) return rows;
         List<Long> sourceOrderIds = rows.stream().map(JobFileEntity::getSourceOrderId)
                 .filter(Objects::nonNull).distinct().toList();
-        if (sourceOrderIds.isEmpty()) return rows;
-        List<JobOrderEntity> orderRows = orderMapper.selectList(
-                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<JobOrderEntity>()
+        List<JobOrderEntity> orders = orderMapper == null || sourceOrderIds.isEmpty() ? List.of() :
+                orderMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<JobOrderEntity>()
                         .eq("job_id", jobId).in("source_order_id", sourceOrderIds));
-        Map<Long, String> orderCodes = orderRows.stream()
-                .filter(order -> order.getSourceOrderId() != null
-                        && order.getOrderCode() != null && !order.getOrderCode().isBlank())
-                .collect(java.util.stream.Collectors.toMap(JobOrderEntity::getSourceOrderId,
-                        JobOrderEntity::getOrderCode, (left, right) -> left));
-        java.util.Set<Long> recoveredOrderIds = orderRows.stream()
-                .filter(order -> order.getSourceOrderId() != null
-                        && retryRecovered(order.getStatus(), order.getFailureCode(), order.getFailureMessage()))
-                .map(JobOrderEntity::getSourceOrderId).collect(java.util.stream.Collectors.toSet());
-        rows.forEach(row -> {
-            row.setOrderCode(orderCodes.get(row.getSourceOrderId()));
-            // 整单原子回滚会生成独立的 BACKUP_ROLLBACK 失败行；订单重试成功后这些行是历史失败，
-            // 不能继续作为当前失败展示。
-            if (recoveredOrderIds.contains(row.getSourceOrderId())
-                    && hasFailureEvidence(row.getFailureCode(), row.getFailureMessage())) {
-                row.setRetryRecovered(true);
+        Map<Long, OrderSnapshotEntity> snapshots = loadSnapshots(orders);
+        Map<Long, JobOrderDisplay> displays = new HashMap<>();
+        java.util.Set<Long> recovered = new java.util.HashSet<>();
+        for (var order : orders) {
+            var snapshot = order.getSnapshotId() == null ? null : snapshots.get(order.getSnapshotId());
+            displays.put(order.getSourceOrderId(), JobOrderDisplay.from(order, snapshot));
+            if (retryRecovered(order.getStatus(), order.getFailureCode(), order.getFailureMessage())) {
+                recovered.add(order.getSourceOrderId());
             }
-        });
-        return rows;
+        }
+        List<JobFileEntity> displayRows = rows.stream().map(stored -> {
+            JobFileEntity row = new JobFileEntity();
+            BeanUtils.copyProperties(stored, row);
+            var order = displays.getOrDefault(row.getSourceOrderId(), new JobOrderDisplay(null, null, null));
+            row.setOrderCode(order.visible());
+            row.setOriginalFilename(order.displayText(originalFilename(row), null));
+            row.setAssetIdentity(order.displayText(row.getAssetIdentity(), null));
+            row.setFailureMessage(order.displayText(row.getFailureMessage(), "文件处理未完成"));
+            row.setStorageLocation(row.getStorageKey() == null ? null :
+                    row.getStorageKey().contains("!/") ? "订单压缩包内" : "存储卷内");
+            row.setStorageKey(null);
+            row.setObjectKey(null);
+            row.setTempPath(null);
+            row.setVersionIdentity(null);
+            return row;
+        }).toList();
+        enrichCurrentVolumes(displayRows);
+        displayRows.stream().filter(row -> recovered.contains(row.getSourceOrderId())
+                        && hasFailureEvidence(row.getFailureCode(), row.getFailureMessage()))
+                .forEach(row -> row.setRetryRecovered(true));
+        return displayRows;
     }
 
     private static String originalFilename(JobFileEntity row) {
@@ -457,32 +467,52 @@ public class PersistentJobService {
     }
 
     /** 一次批量查询投影快照完整性，避免任务详情按订单逐条读取快照。 */
-    private List<JobOrderEntity> enrichSnapshotCompleteness(long jobId, List<JobOrderEntity> rows) {
+    private List<JobOrderEntity> enrichSnapshotCompleteness(long jobId, List<JobOrderEntity> rows, boolean console) {
+        if (console && rows != null) {
+            rows = rows.stream().map(stored -> {
+                JobOrderEntity copy = new JobOrderEntity();
+                BeanUtils.copyProperties(stored, copy);
+                return copy;
+            }).toList();
+        }
         if (rows == null || rows.isEmpty()) return rows;
         rows.forEach(row -> {
             row.setBackupCompleteness(null);
             row.setRelationGapCount(null);
             row.setAutoDegraded(false);
         });
-        if (snapshotMapper == null) return rows;
-        List<Long> snapshotIds = rows.stream().map(JobOrderEntity::getSnapshotId)
-                .filter(Objects::nonNull).distinct().toList();
-        if (snapshotIds.isEmpty()) return rows;
-        List<OrderSnapshotEntity> snapshots = snapshotMapper.selectBatchIds(snapshotIds);
-        Map<Long, OrderSnapshotEntity> byId = snapshots == null ? Map.of() : snapshots.stream()
-                .filter(snapshot -> snapshot.getId() != null)
-                .collect(java.util.stream.Collectors.toMap(OrderSnapshotEntity::getId, snapshot -> snapshot,
-                        (left, right) -> left));
-        JobEntity job = mapper.selectById(jobId);
+        Map<Long, OrderSnapshotEntity> byId = loadSnapshots(rows);
+        JobEntity job = byId.isEmpty() ? null : mapper.selectById(jobId);
         boolean automaticTask = job != null && !"DEGRADED_BACKUP".equals(job.getJobType());
         rows.forEach(row -> {
             OrderSnapshotEntity snapshot = row.getSnapshotId() == null ? null : byId.get(row.getSnapshotId());
+            if (console) {
+                var order = JobOrderDisplay.from(row, snapshot);
+                row.setOrderBusinessJson(order.real() == null || order.real().isBlank() ? null
+                        : SnapshotDisplay.json(row.getOrderBusinessJson(), order.real(), order.visible()));
+                row.setOrderCode(order.visible());
+                row.setFailureMessage(order.displayText(row.getFailureMessage(), "订单处理未完成"));
+                if (row.getStorageKey() != null || row.getSourceStorageKey() != null) row.setStorageLocation("卷内订单压缩包");
+                else if (row.getSimulationPath() != null) row.setStorageLocation("模拟备份目录");
+                row.setStorageKey(null);
+                row.setSourceStorageKey(null);
+                row.setSimulationPath(null);
+            }
             if (snapshot == null) return;
             row.setBackupCompleteness(snapshot.getBackupCompleteness());
             row.setRelationGapCount(snapshot.getRelationGapCount());
             row.setAutoDegraded(automaticTask && "INCOMPLETE".equals(snapshot.getBackupCompleteness()));
         });
         return rows;
+    }
+
+    private Map<Long, OrderSnapshotEntity> loadSnapshots(List<JobOrderEntity> orders) {
+        if (snapshotMapper == null) return Map.of();
+        List<Long> ids = orders.stream().map(JobOrderEntity::getSnapshotId).filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return Map.of();
+        Map<Long, OrderSnapshotEntity> snapshots = new HashMap<>();
+        snapshotMapper.selectBatchIds(ids).forEach(snapshot -> snapshots.put(snapshot.getId(), snapshot));
+        return snapshots;
     }
 
     private List<JobOrderEntity> enrichPackageBytes(
@@ -663,6 +693,15 @@ public class PersistentJobService {
         Job job = view(entity,
                 Math.max(orderTotal(entity), orderRows.size()),
                 Math.max(fileTotal(entity), progressFileRows.size()));
+        boolean orderTask = "RESTORE".equals(entity.getJobType()) || "MANUAL_BACKUP".equals(entity.getJobType())
+                || "ORDER_BACKUP".equals(entity.getJobType()) || "DEGRADED_BACKUP".equals(entity.getJobType());
+        if (orderTask && (job.getFailureEvidence() != null || job.getResultJson() != null)) {
+            var display = new JobDisplayMessages(orderRows.stream().map(row -> JobOrderDisplay.from(row, null)).toList());
+            if (job.getFailureEvidence() != null) {
+                job.setFailureEvidence(display.hasCompleteEvidence() ? display.text(job.getFailureEvidence()) : "任务处理未完成");
+            }
+            job.setResultJson(display.summary(job.getResultJson()));
+        }
         job.setOrderCompleted((int) orderRows.stream().filter(row -> "SUCCEEDED".equals(row.getStatus()) || "SIMULATED".equals(row.getStatus())).count());
         job.setOrderFailed((int) orderRows.stream().filter(row -> "FAILED".equals(row.getStatus()) || "SIMULATION_FAILED".equals(row.getStatus())).count());
         job.setOrderSkipped((int) orderRows.stream().filter(row -> "SKIPPED".equals(row.getStatus())).count());
@@ -736,7 +775,9 @@ public class PersistentJobService {
         job.setFileTotal(fileTotal);
         job.setFileCompleted(entity.getProgressCurrent() == null ? 0 : entity.getProgressCurrent().intValue());
         job.setFailureCode(entity.getFailureCode());
-        job.setFailureEvidence(entity.getFailureMessage());
+        job.setFailureEvidence("VOLUME_ARCHIVE".equals(entity.getJobType())
+                ? com.yigongbao.backup.storage.archive.ArchiveDiagnostics.forDisplay(entity.getFailureMessage())
+                : entity.getFailureMessage());
         job.setResultJson(entity.getResultJson());
         job.setCancelRequested(Boolean.TRUE.equals(entity.getCancelRequested()));
         return job;

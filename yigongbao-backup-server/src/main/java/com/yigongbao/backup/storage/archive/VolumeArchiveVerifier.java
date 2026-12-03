@@ -76,7 +76,9 @@ public class VolumeArchiveVerifier {
                 return new VerificationResult(true, null, null, size, sha);
             }
         } catch (Exception failure) {
-            return VerificationResult.failed("VERIFY_IO_ERROR", failure.getMessage());
+            String reason = failure instanceof IllegalStateException
+                    ? ArchiveDiagnostics.forDisplay(failure.getMessage()) : "读取或校验封存文件失败";
+            return VerificationResult.failed("VERIFY_IO_ERROR", reason);
         }
     }
 
@@ -84,7 +86,7 @@ public class VolumeArchiveVerifier {
         String value = name.replace('\\', '/');
         Path path = Path.of(value).normalize();
         if (path.isAbsolute() || value.startsWith("/") || value.matches("^[A-Za-z]:.*") || path.startsWith(".."))
-            throw new IllegalStateException("ZIP 包含非法路径：" + name);
+            throw new IllegalStateException("ZIP 包含非法路径");
     }
     private static boolean isLinkOrReparsePoint(Path path) throws Exception {
         BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class,

@@ -17,6 +17,7 @@ public class JobFileEntity extends BaseEntity {
     private Long storageVolumeId;
     /** 卷内相对路径，不保存服务器物理绝对路径。 */
     private String storageKey;
+    @TableField(exist = false) private String storageLocation;
     private String storageVolumeName;
     private String storageTier;
     /** 当前卷状态用于展示；任务发生时名称和层级仍保留在上面的审计快照字段中。 */

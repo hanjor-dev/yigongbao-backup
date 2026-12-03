@@ -40,7 +40,8 @@ test('order and job views expose persisted volume and relative location at every
   assert.match(orderDetail, /row\.storageKey/);
   assert.match(orderDetail, /file\.storageVolumeName/);
   assert.match(jobDetail, /storageVolumeView/);
-  assert.match(jobDetail, /row\.storageKey/);
+  assert.match(jobDetail, /jobStorageLocation\(row\)/);
+  assert.doesNotMatch(jobDetail, /row\.(?:storageKey|sourceStorageKey|simulationPath)/);
 });
 
 test('offline orders and supplements cannot start unavailable operations', () => {

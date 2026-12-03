@@ -100,7 +100,6 @@ const buildSections = snapshot => {
       title: '订单概况',
       items: compact([
         item('订单号', snapshot.orderCode),
-        item('虚拟单号', snapshot.publicOrderCode),
         item('当前阶段', translated(snapshot, 'phaseName', 'phase', PHASE_LABELS), { kind: 'tag' }),
         item('业务状态', translated(snapshot, 'statusName', 'status', STATUS_LABELS), { kind: 'tag' }),
         item('业务类型', translated(snapshot, 'businessTypeName', 'businessType', BUSINESS_TYPE_LABELS)),

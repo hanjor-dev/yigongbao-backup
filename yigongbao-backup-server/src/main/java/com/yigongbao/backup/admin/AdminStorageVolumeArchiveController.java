@@ -1,5 +1,6 @@
 package com.yigongbao.backup.admin;
 
+import com.yigongbao.backup.order.SnapshotDisplay;
 import cn.dev33.satoken.stp.StpUtil;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -38,15 +39,27 @@ public class AdminStorageVolumeArchiveController {
 
     @PostMapping("/{id}/archive")
     public ApiResponse<JobEntity> start(@PathVariable long id,@RequestBody ArchiveCommand command) {
-        admin(); return ApiResponse.ok(archives.start(new VolumeArchiveService.StartArchiveCommand(id,
-                command.successorVolumeId(),command.archiveNote(),command.offlineLabelNote(),command.physicalLocation(),command.idempotencyKey()),
-                StpUtil.getLoginIdAsLong()),requestId());
+        admin();
+        JobEntity job = archives.start(new VolumeArchiveService.StartArchiveCommand(id,
+                command.successorVolumeId(), command.archiveNote(), command.offlineLabelNote(),
+                command.physicalLocation(), command.idempotencyKey()), StpUtil.getLoginIdAsLong());
+        JobEntity display = new JobEntity();
+        org.springframework.beans.BeanUtils.copyProperties(job, display);
+        display.setFailureMessage(ArchiveDiagnostics.forDisplay(job.getFailureCode(), job.getFailureMessage()));
+        return ApiResponse.ok(display, requestId());
+    }
+
+    private static VolumeArchiveEntity displayArchive(VolumeArchiveEntity stored) {
+        VolumeArchiveEntity display = new VolumeArchiveEntity();
+        org.springframework.beans.BeanUtils.copyProperties(stored, display);
+        display.setFailureMessage(ArchiveDiagnostics.forDisplay(stored.getFailureCode(), stored.getFailureMessage()));
+        return display;
     }
 
     @GetMapping("/{id}/archives")
     public ApiResponse<List<VolumeArchiveEntity>> history(@PathVariable long id) { admin(); return ApiResponse.ok(archiveMapper.selectList(
             Wrappers.<VolumeArchiveEntity>lambdaQuery().eq(VolumeArchiveEntity::getSourceVolumeId,id)
-                    .eq(VolumeArchiveEntity::getIsDeleted,0).orderByDesc(VolumeArchiveEntity::getId)),requestId()); }
+                    .eq(VolumeArchiveEntity::getIsDeleted,0).orderByDesc(VolumeArchiveEntity::getId)).stream().map(AdminStorageVolumeArchiveController::displayArchive).toList(),requestId()); }
 
     /** 冷备管理页的独立封存尝试列表；不混入订单备份任务。 */
     @GetMapping("/archives")
@@ -68,7 +81,7 @@ public class AdminStorageVolumeArchiveController {
         Map<Long,StorageVolumeEntity> volumes=volumeIds.isEmpty()?Map.of():volumeMapper.selectBatchIds(volumeIds).stream()
                 .collect(Collectors.toMap(StorageVolumeEntity::getId,Function.identity()));
         List<ArchiveListItem> records=attempts.stream()
-                .map(value->new ArchiveListItem(value,VolumeSummary.from(volumes.get(value.getSourceVolumeId())),
+                .map(value->new ArchiveListItem(displayArchive(value),VolumeSummary.from(volumes.get(value.getSourceVolumeId())),
                         VolumeSummary.from(volumes.get(value.getSuccessorVolumeId())),
                         verifiedCounts.getOrDefault(value.getId(),0L))).toList();
         Page<ArchiveListItem> result=new Page<>(attemptPage.getCurrent(),attemptPage.getSize(),attemptPage.getTotal());
@@ -87,16 +100,23 @@ public class AdminStorageVolumeArchiveController {
                         .eq(VolumeArchiveItemEntity::getArchiveId,archiveId)
                         .eq(VolumeArchiveItemEntity::getIsDeleted,0)
                         .orderByAsc(VolumeArchiveItemEntity::getId));
+        items.setRecords(items.getRecords().stream().map(stored -> {
+            VolumeArchiveItemEntity display = new VolumeArchiveItemEntity();
+            org.springframework.beans.BeanUtils.copyProperties(stored, display);
+            display.setStorageKey(stored.getArtifactType() + "/" + stored.getArtifactId());
+            display.setFailureMessage(ArchiveDiagnostics.forDisplay(stored.getFailureCode(), stored.getFailureMessage()));
+            return display;
+        }).toList());
         fillOrderCodes(items.getRecords());
-        return ApiResponse.ok(new ArchiveDetail(archive,ArchiveItemPage.from(items)),requestId());
+        return ApiResponse.ok(new ArchiveDetail(displayArchive(archive),ArchiveItemPage.from(items)),requestId());
     }
 
     private void fillOrderCodes(List<VolumeArchiveItemEntity> items) {
         List<Long> snapshotIds=items.stream().map(VolumeArchiveItemEntity::getSnapshotId)
                 .filter(Objects::nonNull).distinct().toList();
         Map<Long,String> bySnapshotId=snapshotIds.isEmpty()?Map.of():snapshotMapper.selectBatchIds(snapshotIds).stream()
-                .filter(value->value.getId()!=null&&value.getOrderCode()!=null)
-                .collect(Collectors.toMap(OrderSnapshotEntity::getId,OrderSnapshotEntity::getOrderCode,(left,right)->left));
+                .filter(value->value.getId()!=null&&SnapshotDisplay.code(value)!=null)
+                .collect(Collectors.toMap(OrderSnapshotEntity::getId,SnapshotDisplay::code,(left,right)->left));
         items.forEach(item->item.setOrderCode(bySnapshotId.get(item.getSnapshotId())));
         List<Long> unresolvedSourceIds=items.stream().filter(item->item.getOrderCode()==null)
                 .map(VolumeArchiveItemEntity::getSourceOrderId).filter(Objects::nonNull).distinct().toList();
@@ -104,8 +124,8 @@ public class AdminStorageVolumeArchiveController {
         Map<Long,String> bySourceId=snapshotMapper.selectList(Wrappers.<OrderSnapshotEntity>lambdaQuery()
                         .in(OrderSnapshotEntity::getSourceOrderId,unresolvedSourceIds)
                         .eq(OrderSnapshotEntity::getIsDeleted,0).orderByDesc(OrderSnapshotEntity::getId)).stream()
-                .filter(value->value.getSourceOrderId()!=null&&value.getOrderCode()!=null)
-                .collect(Collectors.toMap(OrderSnapshotEntity::getSourceOrderId,OrderSnapshotEntity::getOrderCode,
+                .filter(value->value.getSourceOrderId()!=null&&SnapshotDisplay.code(value)!=null)
+                .collect(Collectors.toMap(OrderSnapshotEntity::getSourceOrderId,SnapshotDisplay::code,
                         (newest,older)->newest));
         items.stream().filter(item->item.getOrderCode()==null)
                 .forEach(item->item.setOrderCode(bySourceId.get(item.getSourceOrderId())));
@@ -113,7 +133,7 @@ public class AdminStorageVolumeArchiveController {
 
     @PostMapping("/archives/{archiveId}/abandon")
     public ApiResponse<VolumeArchiveEntity> abandon(@PathVariable long archiveId,@RequestBody(required=false) AbandonCommand command) {
-        admin(); return ApiResponse.ok(archives.abandon(archiveId,StpUtil.getLoginIdAsLong(),command==null?null:command.reason()),requestId());
+        admin(); return ApiResponse.ok(displayArchive(archives.abandon(archiveId,StpUtil.getLoginIdAsLong(),command==null?null:command.reason())),requestId());
     }
 
     /** 仅解除已证明文件完整的封存流程异常，不允许绕过文件校验失败。 */

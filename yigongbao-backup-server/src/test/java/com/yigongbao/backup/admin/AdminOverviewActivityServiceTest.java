@@ -46,4 +46,14 @@ class AdminOverviewActivityServiceTest {
         assertThat(activities).extracting(AdminOverviewView.Activity::activityType)
                 .containsExactly("ORDER_BACKUP");
     }
+
+    @Test void expiredRestoreLeaseKeepsTheCauseWithoutExposingTheStoredFilename() {
+        var restore = new AdminOverviewQueryMapper.RecentJobRow(3L, "J3", "RESTORE", "FAILED",
+                0L, 1L, 0L, 0L, 1L, 0L, null, null, null, null, null, null,
+                "LEASE_EXPIRED", "执行器租约过期；文件=orders/REAL-42.zip，已达到最大恢复次数");
+        var activity = new AdminOverviewActivityService().merge(List.of(restore), List.of()).getFirst();
+        assertThat(activity.failureSummary()).contains("租约过期").doesNotContain("REAL-42");
+        assertThat(activity.actionQuery()).containsEntry("jobId", "3");
+    }
+
 }

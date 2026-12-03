@@ -38,7 +38,7 @@ test('admin backup page renders automatic backup tasks without candidate selecti
   const orderTable = read('../src/components/orders/OrderTable.vue');
   assert.match(detail, /orderCode/);
   assert.match(orderDrawer, /orderBusinessJson/);
-  assert.match(detail, /simulationPath/);
+  assert.match(detail, /jobStorageLocation\(row\)/);
   assert.match(detail, /源文件容量/);
   assert.match(detail, /模拟完成/);
   assert.match(read('../src/components/orders/OrderDetail.vue'), /displayJson/);

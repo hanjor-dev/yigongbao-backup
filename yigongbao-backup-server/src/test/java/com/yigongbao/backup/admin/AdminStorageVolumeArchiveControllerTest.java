@@ -53,13 +53,15 @@ class AdminStorageVolumeArchiveControllerTest {
     @Test void pagesArchiveItemsAndReturnsBusinessOrderCode() {
         VolumeArchiveService archives=mock(VolumeArchiveService.class);
         VolumeArchiveEntity archive=archive(7L,1L,2L,"SUCCEEDED");
+        archive.setFailureMessage("受管文件缺少订单创建时间：orders/20261202/REAL-42.zip");
         when(archives.required(7L)).thenReturn(archive);
         VolumeArchiveItemMapper itemMapper=mock(VolumeArchiveItemMapper.class);
         VolumeArchiveItemEntity item=verified(7L); item.setSnapshotId(101L); item.setSourceOrderId(99L);
+        item.setFailureCode("VERIFY_IO_ERROR"); item.setFailureMessage("REAL-42.zip");
         Page<VolumeArchiveItemEntity> page=new Page<>(2,50,81); page.setRecords(List.of(item));
         when(itemMapper.selectPage(any(Page.class),any())).thenReturn(page);
         OrderSnapshotMapper snapshotMapper=mock(OrderSnapshotMapper.class);
-        OrderSnapshotEntity snapshot=new OrderSnapshotEntity(); snapshot.setId(101L); snapshot.setOrderCode("YGB-2026-0001");
+        OrderSnapshotEntity snapshot=new OrderSnapshotEntity(); snapshot.setId(101L); snapshot.setOrderCode("YGB-2026-0001"); snapshot.setPublicOrderCode("VIRTUAL");
         when(snapshotMapper.selectBatchIds(any())).thenReturn(List.of(snapshot));
         AdminStorageVolumeArchiveController controller=new AdminStorageVolumeArchiveController(
                 mock(VolumeArchivePreviewService.class),archives,mock(VolumeArchiveMapper.class),itemMapper,
@@ -68,11 +70,13 @@ class AdminStorageVolumeArchiveControllerTest {
 
         try(MockedStatic<StpUtil> auth=mockStatic(StpUtil.class)) {
             AdminStorageVolumeArchiveController.ArchiveDetail result=controller.detail(7L,2,50).data();
+            assertThat(result.archive().getFailureMessage()).contains("订单创建时间").doesNotContain("REAL-42");
+            assertThat(result.items().records().getFirst().getFailureMessage()).isNotBlank().doesNotContain("REAL-42");
             assertThat(result.items().current()).isEqualTo(2);
             assertThat(result.items().size()).isEqualTo(50);
             assertThat(result.items().total()).isEqualTo(81);
             assertThat(result.items().records()).singleElement().satisfies(value -> {
-                assertThat(value.getOrderCode()).isEqualTo("YGB-2026-0001");
+                assertThat(value.getOrderCode()).isEqualTo("VIRTUAL");
                 assertThat(value.getSourceOrderId()).isEqualTo(99L);
             });
             verify(itemMapper).selectPage(any(Page.class),any());
@@ -80,6 +84,20 @@ class AdminStorageVolumeArchiveControllerTest {
             auth.verify(()->StpUtil.checkRole("ADMIN"));
         }
     }
+    @Test void idempotentArchiveStartProjectsAHistoricalJobWithoutChangingItsEvidence() {
+        var service = mock(VolumeArchiveService.class);
+        var stored = new com.yigongbao.backup.job.JobEntity();
+        stored.setFailureMessage("VERIFY_IO_ERROR：C:\\volume\\REAL-42.zip");
+        when(service.start(any(), anyLong())).thenReturn(stored);
+        var controller = new AdminStorageVolumeArchiveController(null, service, null, null, null, null, null, null, null);
+        var command = new AdminStorageVolumeArchiveController.ArchiveCommand(2L, "archive", null, null, "same");
+        try (var auth = mockStatic(StpUtil.class)) {
+            var reply = controller.start(1L, command);
+            assertThat(reply.data().getFailureMessage()).isNotBlank().doesNotContain("REAL-42");
+            assertThat(stored.getFailureMessage()).contains("REAL-42");
+        }
+    }
+
     private static VolumeArchiveItemEntity verified(long archiveId){
         VolumeArchiveItemEntity value=new VolumeArchiveItemEntity();value.setArchiveId(archiveId);
         value.setVerificationStatus("VERIFIED");return value;

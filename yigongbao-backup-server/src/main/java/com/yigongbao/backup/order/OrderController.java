@@ -168,8 +168,9 @@ public class OrderController {
         }
         if (keyword != null && !keyword.isBlank()) {
             String normalizedKeyword = keyword.trim();
-            query.and(value -> value.like(OrderSnapshotEntity::getOrderCode, normalizedKeyword)
-                    .or().like(OrderSnapshotEntity::getPublicOrderCode, normalizedKeyword)
+            query.and(value -> value.apply("COALESCE(NULLIF(public_order_code,''),"
+                    + "NULLIF(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(display_json),display_json,'{}'),'$.publicOrderCode')),''),'null'),"
+                    + "NULLIF(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(order_raw_json),order_raw_json,'{}'),'$.publicOrderCode')),''),'null')) LIKE CONCAT('%',{0},'%')", normalizedKeyword)
                     .or().like(OrderSnapshotEntity::getOrgName, normalizedKeyword)
                     .or().like(OrderSnapshotEntity::getHospitalName, normalizedKeyword)
                     .or().like(OrderSnapshotEntity::getPatientName, normalizedKeyword)
@@ -214,6 +215,7 @@ public class OrderController {
         Page<OrderSnapshotEntity> page = snapshots.selectPage(new Page<>(current, Math.min(size, 100)), query);
         enrichAssetScale(page.getRecords());
         enrichStorageLocations(page.getRecords());
+        page.setRecords(page.getRecords().stream().map(SnapshotDisplay::forConsole).toList());
         return ApiResponse.ok(page, rid());
     }
 
@@ -235,14 +237,15 @@ public class OrderController {
             return ResponseEntity.notFound().build();
         }
         enrichStorageLocations(List.of(snapshot));
-        return ResponseEntity.ok(ApiResponse.ok(snapshot, rid()));
+        return ResponseEntity.ok(ApiResponse.ok(SnapshotDisplay.forConsole(snapshot), rid()));
     }
 
     /** 查询订单关联资产及其三态存储状态。 */
     @GetMapping("/{id}/assets")
     public ResponseEntity<ApiResponse<List<AssetEntity>>> assets(@PathVariable("id") long id) {
         StpUtil.checkLogin();
-        if (id < 1 || snapshots.selectById(id) == null) {
+        OrderSnapshotEntity owner = id < 1 ? null : snapshots.selectById(id);
+        if (owner == null) {
             return ResponseEntity.notFound().build();
         }
         List<AssetEntity> result = assets.selectList(
@@ -263,6 +266,16 @@ public class OrderController {
                         : location.storageKey() + "!/" + asset.getPackageEntryName());
             }
         }
+        String real = SnapshotDisplay.realCode(owner), visible = SnapshotDisplay.code(owner);
+        for (AssetEntity asset : result) {
+            asset.setOriginalFilename(SnapshotDisplay.text(asset.getOriginalFilename(), real, visible));
+            asset.setSourceUrl(SnapshotDisplay.text(asset.getSourceUrl(), real, visible));
+            asset.setSourceObjectKey(SnapshotDisplay.text(asset.getSourceObjectKey(), real, visible));
+            asset.setStorageKey(SnapshotDisplay.text(asset.getStorageKey(), real, visible));
+            asset.setPackageEntryName(SnapshotDisplay.text(asset.getPackageEntryName(), real, visible));
+            asset.setAssetIdentity(SnapshotDisplay.text(asset.getAssetIdentity(), real, visible));
+            asset.setFailureMessage(SnapshotDisplay.text(asset.getFailureMessage(), real, visible));
+        }
         return ResponseEntity.ok(ApiResponse.ok(result, rid()));
     }
 
@@ -280,7 +293,7 @@ public class OrderController {
                         .eq(OrderPackageEntity::getStatus, "AVAILABLE").last("limit 1"));
         if (orderPackage == null) return ResponseEntity.notFound().build();
         if (replicas == null && (orderPackage.getStorageKey() == null || orderPackage.getStorageVolumeId() == null)) return ResponseEntity.notFound().build();
-        String code = snapshot.getOrderCode() == null ? String.valueOf(snapshot.getSourceOrderId()) : snapshot.getOrderCode();
+        String code = java.util.Objects.toString(SnapshotDisplay.code(snapshot), "订单");
         String key = orderPackage.getStorageKey();
         StorageVolumeReadLeaseService.LeasedArtifact lease = null;
         try {

@@ -61,7 +61,13 @@ public class SupplementController {
     public ApiResponse<List<SupplementService.SupplementInfo>> list(@PathVariable("orderId") String orderId) throws IOException {
         StpUtil.checkLogin();
         SnapshotRef ref = snapshot(orderId);
-        return ApiResponse.ok(supplements.listForSnapshot(ref.id(), ref.code()), requestId());
+        var files = supplements.listForSnapshot(ref.id(), ref.storageCode()).stream()
+                .map(f -> new SupplementService.SupplementInfo(f.fileId(),
+                        ref.displayText(f.fileName()), f.size(), f.storageVolumeId(),
+                        ref.displayText(f.storageKey()),
+                        f.storageVolumeName(), f.storageTier(), f.storageMountStatus(),
+                        f.storageAccessible(), f.storageUnavailableReason())).toList();
+        return ApiResponse.ok(files, requestId());
     }
 
     /** 将上传流暂存于目标卷，再创建带目标卷 ID 的后台上传任务。 */
@@ -78,14 +84,15 @@ public class SupplementController {
         Path staged = stagingFiles.create();
         try {
             file.transferTo(staged);
-            SupplementUploadJobHandler.Payload payload = new SupplementUploadJobHandler.Payload(ref.id(), ref.code(),
+            SupplementUploadJobHandler.Payload payload = new SupplementUploadJobHandler.Payload(ref.id(), ref.storageCode(),
                     safeFileName, file.getSize(), file.getContentType(), null, staged.toString(), volume.getId());
             String config = mapper.writeValueAsString(payload);
             String stable = ref.id() + "\n" + file.getOriginalFilename() + "\n" + file.getSize() + "\n" + sha256(staged);
             JobEntity job = jobs.create("SUPPLEMENT_UPLOAD", JobIdempotency.key("SUPPLEMENT_UPLOAD", actor, stable),
                     actor, config, volume.getId());
             if (!Objects.equals(job.getConfigSnapshotJson(), config)) stagingFiles.delete(staged);
-            return ApiResponse.ok(new UploadTask(job.getId(), job.getJobNo(), job.getStatus(), safeFileName, file.getSize()), requestId());
+            return ApiResponse.ok(new UploadTask(job.getId(), job.getJobNo(), job.getStatus(),
+                    ref.displayText(safeFileName), file.getSize()), requestId());
         } catch (Exception exception) {
             stagingFiles.delete(staged);
             if (exception instanceof IOException io) throw io;
@@ -133,7 +140,8 @@ public class SupplementController {
             lease = null;
             var input = readLeases.wrap(java.nio.channels.Channels.newInputStream(channel),heldLease);
             ResponseEntity<?> response = ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)
-                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + fileId + "\"")
+                    .header(HttpHeaders.CONTENT_DISPOSITION, org.springframework.http.ContentDisposition.attachment().filename(
+                            ref.displayText(file.getOriginalFilename()), java.nio.charset.StandardCharsets.UTF_8).build().toString())
                     .contentLength(channel.size()).body(new InputStreamResource(input));
             audit.appendActor(request, StpUtil.getLoginIdAsLong(), "USER", "SUPPLEMENT_DOWNLOAD",
                     "SUPPLEMENT_FILE", String.valueOf(file.getId()), null, "OPENED", null);
@@ -169,7 +177,8 @@ public class SupplementController {
         if (id == null || !id.matches("[0-9]{1,19}")) throw new IllegalArgumentException("订单标识非法");
         OrderSnapshotEntity snapshot = snapshots.selectById(Long.parseLong(id));
         if (snapshot == null || snapshot.getOrderCode() == null) throw new IllegalArgumentException("订单不存在");
-        return new SnapshotRef(snapshot.getId(), snapshot.getOrderCode());
+        return new SnapshotRef(snapshot.getId(), snapshot.getOrderCode(),
+                SnapshotDisplay.realCode(snapshot), SnapshotDisplay.code(snapshot));
     }
 
     private static String sha256(Path file) throws Exception {
@@ -182,6 +191,10 @@ public class SupplementController {
     }
 
     private static String requestId() { return UUID.randomUUID().toString(); }
-    private record SnapshotRef(long id, String code) { }
+    private record SnapshotRef(long id, String storageCode, String realCode, String visibleCode) {
+        String displayText(String value) {
+            return SnapshotDisplay.text(value, realCode, visibleCode);
+        }
+    }
     public record UploadTask(Long jobId, String jobNo, String status, String fileName, long size) { }
 }

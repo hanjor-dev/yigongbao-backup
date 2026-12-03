@@ -19,6 +19,33 @@ import static org.mockito.Mockito.*;
 
 class PersistentJobServiceTest {
     @Test
+    void restoreControllerGetsDisplayProjectionWhileRetryKeepsFrozenSourceKey() {
+        JobMapper jobs = mock(JobMapper.class);
+        JobOrderMapper orders = mock(JobOrderMapper.class);
+        JobEntity job = new JobEntity();
+        job.setId(99L); job.setJobType("RESTORE");
+        when(jobs.selectById(99L)).thenReturn(job);
+        JobOrderEntity row = new JobOrderEntity();
+        row.setJobId(99L); row.setSourceOrderId(7L);
+        row.setOrderCode("REAL-7"); row.setSourceStorageKey("orders/REAL-7.zip");
+        row.setOrderBusinessJson("{\"publicOrderCode\":\"PUB-7\",\"orderCode\":\"REAL-7\"}");
+        when(orders.selectList(any())).thenReturn(List.of(row));
+        when(orders.selectPage(any(Page.class), any())).thenAnswer(invocation -> {
+            Page<JobOrderEntity> page = invocation.getArgument(0);
+            page.setRecords(List.of(row)); page.setTotal(1);
+            return page;
+        });
+        var service = new PersistentJobService(jobs, orders, mock(JobFileMapper.class));
+        var display = service.listRestoreOrders(99, 1, 20).records().getFirst();
+        assertThat(display.getOrderCode()).isEqualTo("PUB-7");
+        assertThat(display.getOrderBusinessJson()).doesNotContain("REAL-7", "publicOrderCode");
+        assertThat(display.getStorageLocation()).isEqualTo("卷内订单压缩包");
+        assertThat(display.getSourceStorageKey()).isNull();
+        assertThat(service.listAllRestoreOrders(99).getFirst().getSourceStorageKey()).isEqualTo("orders/REAL-7.zip");
+        assertThat(row.getOrderCode()).isEqualTo("REAL-7");
+    }
+
+    @Test
     void orderDetailsBatchProjectSnapshotCompletenessAndAutomaticDegradedFlag() {
         JobMapper jobs = mock(JobMapper.class);
         JobOrderMapper orders = mock(JobOrderMapper.class);
@@ -163,7 +190,7 @@ class PersistentJobServiceTest {
 
         PersistentJobService.JobFilePage result = service.listFiles(99L, null, 1L, 20L);
 
-        assertThat(result.records()).containsExactly(file);
+        assertThat(result.records()).extracting(JobFileEntity::getId).containsExactly(file.getId());
         assertThat(result.records().getFirst()).extracting("orderCode").isNull();
     }
 
@@ -191,12 +218,13 @@ class PersistentJobServiceTest {
         when(volumes.selectBatchIds(anyCollection())).thenReturn(List.of(current));
         JobOrderEntity order = new JobOrderEntity();
         order.setJobId(99L); order.setSourceOrderId(75L); order.setOrderCode("20260707000021");
+        order.setOrderBusinessJson("{\"publicOrderCode\":\"DISPLAY-75\"}");
         when(orders.selectList(any())).thenReturn(List.of(order));
         PersistentJobService service = new PersistentJobService(jobs, orders, files, null, volumes);
 
         PersistentJobService.JobFilePage result = service.listFiles(99L, null, 2L, 20L);
 
-        assertThat(result.records()).containsExactly(file);
+        assertThat(result.records()).extracting(JobFileEntity::getId).containsExactly(file.getId());
         assertThat(result.total()).isEqualTo(41L);
         assertThat(result.current()).isEqualTo(2L);
         assertThat(result.size()).isEqualTo(20L);
@@ -204,7 +232,10 @@ class PersistentJobServiceTest {
         assertThat(result.records().getFirst().getCurrentStorageVolumeName()).isEqualTo("当前冷备卷");
         assertThat(result.records().getFirst())
                 .extracting("orderCode", "originalFilename")
-                .containsExactly("20260707000021", "下颌.stl");
+                .containsExactly("DISPLAY-75", "下颌.stl");
+        assertThat(result.records().getFirst().getStorageKey()).isNull();
+        assertThat(result.records().getFirst().getStorageLocation()).isEqualTo("订单压缩包内");
+        assertThat(file.getStorageKey()).contains("20260707000021");
         verify(files).selectPage(any(Page.class), any());
         verify(files, never()).selectList(any());
         verify(volumes).selectBatchIds(anyCollection());

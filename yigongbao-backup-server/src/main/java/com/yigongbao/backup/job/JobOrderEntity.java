@@ -26,6 +26,7 @@ public class JobOrderEntity extends BaseEntity {
     private Long storageVolumeId;
     /** 卷内相对键，任务历史不依赖当前 ACTIVE 卷反推。 */
     private String storageKey;
+    @TableField(exist = false) private String storageLocation;
     /** 任务发生时卷名称快照。 */
     private String storageVolumeName;
     /** 任务发生时卷层级快照。 */

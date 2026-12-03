@@ -51,7 +51,7 @@ function supplementState(file) {
       <div v-if="selectedOrder" class="drawer-heading">
         <span>订单文件详情</span>
         <div class="drawer-heading__title">
-          <h3>{{ selectedOrder.orderCode || selectedOrder.sourceOrderId }}</h3>
+          <h3>{{ selectedOrder.orderCode || '—' }}</h3>
           <el-tag v-if="selectedOrder.backupMode === 'METADATA_SIMULATION'" type="warning" effect="plain">模拟备份</el-tag>
           <el-tooltip
             v-if="incompleteBackupTooltip(selectedOrder)"

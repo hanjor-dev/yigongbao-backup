@@ -1,4 +1,5 @@
 <script setup>
+import { jobStorageLocation } from '../../jobDetailState.js';
 import { formatJobOrderCreatedAt, jobOrderPatientName, orderBusinessFields, storageVolumeView } from '../../taskCenter.js';
 import ExecutionLogPanel from '../jobs/ExecutionLogPanel.vue';
 import RestoreOrderDetailDrawer from './RestoreOrderDetailDrawer.vue';
@@ -96,10 +97,10 @@ const volume = (row, fallback = null) => storageVolumeView(row, fallback);
       <el-tabs :model-value="detailTab" class="job-detail-tabs" @tab-change="emit('tab-change', $event)">
         <el-tab-pane label="订单明细" name="orders">
           <el-table :data="orders" row-key="sourceOrderId" stripe border empty-text="暂无订单恢复明细">
-            <el-table-column label="订单号" width="160"><template #default="{ row }">{{ row.orderCode || row.sourceOrderId }}</template></el-table-column>
+            <el-table-column label="订单号" width="160"><template #default="{ row }">{{ row.orderCode || '—' }}</template></el-table-column>
             <el-table-column label="创建时间" width="174"><template #default="{ row }">{{ formatJobOrderCreatedAt(row.orderCreatedAt) }}</template></el-table-column>
             <el-table-column label="患者" width="130" show-overflow-tooltip><template #default="{ row }">{{ jobOrderPatientName(row) }}</template></el-table-column>
-            <el-table-column label="源存储卷 / 相对位置" min-width="300"><template #default="{ row }"><div class="order-volume"><strong>{{ volume(row, row.storageVolumeId || row.sourceStorageVolumeId).name }}</strong><span v-if="volume(row).current">当前：{{ volume(row).current }}</span></div><small v-if="volume(row).historical" class="table-muted">任务时：{{ volume(row).historical }}</small><small class="storage-key">{{ row.storageKey || row.sourceStorageKey || '-' }}</small></template></el-table-column>
+            <el-table-column label="源存储卷 / 相对位置" min-width="300"><template #default="{ row }"><div class="order-volume"><strong>{{ volume(row, row.storageVolumeId || row.sourceStorageVolumeId).name }}</strong><span v-if="volume(row).current">当前：{{ volume(row).current }}</span></div><small v-if="volume(row).historical" class="table-muted">任务时：{{ volume(row).historical }}</small><small class="storage-key">{{ jobStorageLocation(row) }}</small></template></el-table-column>
             <el-table-column label="业务状态" width="130"><template #default="{ row }"><status-badge :value="business(row).statusName || row.sourceStatus" /></template></el-table-column>
             <el-table-column label="恢复状态" width="130"><template #default="{ row }"><status-badge :value="row.status" /></template></el-table-column>
             <el-table-column label="失败原因" min-width="230" show-overflow-tooltip><template #default="{ row }"><span class="error-text">{{ row.failureCode || '' }} {{ row.failureMessage || '' }}</span></template></el-table-column>

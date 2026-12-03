@@ -52,7 +52,7 @@ public class ManagedVolumeArtifactCatalog {
         List<ArtifactCopyEntity> invalid = allActiveCopies.stream()
                 .filter(copy -> !"VERIFIED".equals(copy.getState()) && !"PRESENT".equals(copy.getState())).toList();
         if (!invalid.isEmpty()) throw new IllegalStateException("存储卷存在不可封存副本状态："
-                + invalid.getFirst().getState() + "，路径=" + invalid.getFirst().getStorageKey());
+                + invalid.getFirst().getState());
         List<ArtifactCopyEntity> copies = allActiveCopies.stream().sorted(Comparator
                 .comparing(ArtifactCopyEntity::getStorageKey, Comparator.nullsFirst(String::compareTo))
                 .thenComparing(ArtifactCopyEntity::getId, Comparator.nullsLast(Long::compareTo))).toList();
@@ -63,7 +63,7 @@ public class ManagedVolumeArtifactCatalog {
             VolumeArchiveItemEntity previous = unique.putIfAbsent(key, item);
             if (previous != null && (!Objects.equals(previous.getExpectedSize(), item.getExpectedSize())
                     || !Objects.equals(previous.getExpectedSha256(), item.getExpectedSha256()))) {
-                throw new IllegalStateException("同一路径存在冲突的副本台账：" + key);
+                throw new IllegalStateException("同一路径存在冲突的副本台账");
             }
         }
         if (unique.isEmpty()) throw new IllegalStateException("存储卷没有可封存的受管文件");
@@ -74,7 +74,7 @@ public class ManagedVolumeArtifactCatalog {
         StringBuilder canonical = new StringBuilder();
         for (VolumeArchiveItemEntity item : items) {
             if (item.getSourceOrderId() == null || item.getOrderCreatedAt() == null) {
-                throw new IllegalStateException("受管文件缺少订单创建时间：" + item.getStorageKey());
+                throw new IllegalStateException("受管文件缺少订单创建时间");
             }
             orders.add(item.getSourceOrderId());
             bytes += item.getExpectedSize() == null ? 0 : item.getExpectedSize();
@@ -125,7 +125,7 @@ public class ManagedVolumeArtifactCatalog {
         item.setSnapshotId(snapshotId); item.setSourceOrderId(snapshot.getSourceOrderId());
         item.setOrderCreatedAt(snapshot.getOrderCreatedAt());
         if (item.getExpectedSize() == null || item.getExpectedSha256() == null || item.getExpectedSha256().isBlank())
-            throw new IllegalStateException("受管文件缺少大小或 SHA-256：" + key);
+            throw new IllegalStateException("受管文件缺少大小或 SHA-256");
         return item;
     }
 
@@ -136,9 +136,14 @@ public class ManagedVolumeArtifactCatalog {
     static String normalizeStorageKey(String value) {
         if (value == null || value.isBlank()) throw new IllegalStateException("卷内路径不能为空");
         String normalized = value.replace('\\', '/');
-        Path path = Path.of(normalized).normalize();
+        Path path;
+        try {
+            path = Path.of(normalized).normalize();
+        } catch (java.nio.file.InvalidPathException invalid) {
+            throw new IllegalStateException("非法卷内路径", invalid);
+        }
         if (path.isAbsolute() || normalized.startsWith("/") || normalized.matches("^[A-Za-z]:.*")
-                || path.startsWith("..")) throw new IllegalStateException("非法卷内路径：" + value);
+                || path.startsWith("..")) throw new IllegalStateException("非法卷内路径");
         return path.toString().replace('\\', '/');
     }
 

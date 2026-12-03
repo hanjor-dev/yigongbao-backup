@@ -190,3 +190,9 @@ test('task and order detail visibly prioritize incomplete successful backups', (
   assert.match(drawer, /evidence\(selectedJobOrder\)\.kind === 'incomplete'/);
   assert.match(drawer, /<el-alert[\s\S]*type="warning"/);
 });
+
+test('job locations use display text and never expose a raw key', async () => {
+  const { jobStorageLocation } = await import('../src/jobDetailState.js');
+  assert.equal(jobStorageLocation({ storageKey: 'archive/REAL-1.zip' }), '—');
+  assert.equal(jobStorageLocation({ storageLocation: '卷内订单压缩包', storageKey: 'archive/REAL-1.zip' }), '卷内订单压缩包');
+});

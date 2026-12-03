@@ -1,4 +1,5 @@
 <script setup>
+import { jobStorageLocation } from '../../jobDetailState.js';
 import { computed } from 'vue';
 import { useBackupContext } from '../../composables/useBackupContext.js';
 import { backupResultSummary, canRetryFailedOrders, formatJobOrderCreatedAt, jobEvidencePresentation, jobOrderPatientName, storageVolumeView } from '../../taskCenter.js';
@@ -100,7 +101,7 @@ const evidence = (row) => jobEvidencePresentation(row);
       <el-tabs v-model="jobDetailTab" class="job-detail-tabs" @tab-change="changeJobDetailTab">
         <el-tab-pane label="订单明细" name="orders">
           <el-table :data="jobOrders" stripe border empty-text="暂无订单明细">
-            <el-table-column label="订单号" width="150"><template #default="{ row }">{{ row.orderCode || row.sourceOrderId }}</template></el-table-column>
+            <el-table-column label="订单号" width="150"><template #default="{ row }">{{ row.orderCode || '—' }}</template></el-table-column>
             <el-table-column label="创建时间" width="174"><template #default="{ row }"><time class="table-time" :datetime="row.orderCreatedAt">{{ formatJobOrderCreatedAt(row.orderCreatedAt) }}</time></template></el-table-column>
             <el-table-column label="患者" width="130" show-overflow-tooltip><template #default="{ row }">{{ jobOrderPatientName(row) }}</template></el-table-column>
             <el-table-column label="状态" width="122"><template #default="{ row }"><status-badge :value="row.status" /></template></el-table-column>
@@ -108,7 +109,7 @@ const evidence = (row) => jobEvidencePresentation(row);
               <template #default="{ row }">
                 <div class="order-volume"><strong>{{ volume(row, row.storageVolumeId || row.sourceStorageVolumeId || selectedJob.targetStorageVolumeId).name }}</strong><span v-if="volume(row).current">当前：{{ volume(row).current }}</span></div>
                 <small v-if="volume(row).historical" class="table-muted">任务时：{{ volume(row).historical }}</small>
-                <small v-if="row.storageKey || row.sourceStorageKey || row.simulationPath" class="storage-key">{{ row.storageKey || row.sourceStorageKey || row.simulationPath }}</small>
+                <small class="storage-key">{{ jobStorageLocation(row) }}</small>
               </template>
             </el-table-column>
             <el-table-column v-if="simulation" prop="expectedFileCount" label="预计文件" width="100" />

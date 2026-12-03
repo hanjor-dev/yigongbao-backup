@@ -1,4 +1,5 @@
 <script setup>
+import { jobStorageLocation } from '../../jobDetailState.js';
 import { formatJobOrderCreatedAt, jobEvidencePresentation, jobOrderPatientName, storageVolumeView } from '../../taskCenter.js';
 import { useBackupContext } from '../../composables/useBackupContext.js';
 import OrderBusinessFields from '../orders/OrderBusinessFields.vue';
@@ -34,7 +35,7 @@ const evidence = (row) => jobEvidencePresentation(row);
     <template #header>
       <div v-if="selectedJobOrder" class="drawer-heading">
         <span>订单备份明细</span>
-        <h3>{{ selectedJobOrder.orderCode || selectedJobOrder.sourceOrderId }}</h3>
+        <h3>{{ selectedJobOrder.orderCode || '—' }}</h3>
       </div>
     </template>
 
@@ -43,7 +44,7 @@ const evidence = (row) => jobEvidencePresentation(row);
         <el-tab-pane label="订单概览" name="overview">
           <div class="drawer-section-stack">
             <el-descriptions :column="2" border>
-              <el-descriptions-item label="订单号">{{ selectedJobOrder.orderCode || selectedJobOrder.sourceOrderId }}</el-descriptions-item>
+              <el-descriptions-item label="订单号">{{ selectedJobOrder.orderCode || '—' }}</el-descriptions-item>
               <el-descriptions-item label="患者">{{ jobOrderPatientName(selectedJobOrder) }}</el-descriptions-item>
               <el-descriptions-item label="创建时间">{{ formatJobOrderCreatedAt(selectedJobOrder.orderCreatedAt) }}</el-descriptions-item>
               <el-descriptions-item label="备份状态"><status-badge :value="selectedJobOrder.status" /></el-descriptions-item>
@@ -56,7 +57,7 @@ const evidence = (row) => jobEvidencePresentation(row);
               <dl class="storage-evidence">
                 <div><dt>存储卷</dt><dd>{{ volume(selectedJobOrder).name }}</dd></div>
                 <div v-if="volume(selectedJobOrder).historical"><dt>任务时</dt><dd>{{ volume(selectedJobOrder).historical }}</dd></div>
-                <div><dt>相对位置</dt><dd>{{ selectedJobOrder.storageKey || selectedJobOrder.sourceStorageKey || selectedJobOrder.simulationPath || '-' }}</dd></div>
+                <div><dt>相对位置</dt><dd>{{ jobStorageLocation(selectedJobOrder) }}</dd></div>
               </dl>
             </section>
 

@@ -1,4 +1,5 @@
 <script setup>
+import { jobStorageLocation, jobFileOriginalFilename } from '../../jobDetailState.js';
 import { formatJobOrderCreatedAt, jobOrderPatientName, orderBusinessFields, storageVolumeView } from '../../taskCenter.js';
 import ExecutionLogPanel from '../jobs/ExecutionLogPanel.vue';
 import OrderBusinessFields from '../orders/OrderBusinessFields.vue';
@@ -32,11 +33,6 @@ const bytes = value => {
   return `${(n / 1073741824).toFixed(2)} GB`;
 };
 const business = row => orderBusinessFields(row?.orderBusinessJson);
-const displayFileName = row => {
-  const leaf = String(row.objectKey || '').split('/').filter(Boolean).pop() || '';
-  const prefix = `${row.assetIdentity || ''}-`;
-  return leaf.startsWith(prefix) ? leaf.slice(prefix.length) : (leaf || row.assetIdentity || '-');
-};
 const volume = (row, fallback = null) => storageVolumeView(row, fallback);
 </script>
 
@@ -55,7 +51,7 @@ const volume = (row, fallback = null) => storageVolumeView(row, fallback);
     <template #header>
       <div v-if="order" class="drawer-heading">
         <span>订单恢复明细</span>
-        <h3>{{ order.orderCode || order.sourceOrderId }}</h3>
+        <h3>{{ order.orderCode || '—' }}</h3>
       </div>
     </template>
 
@@ -64,7 +60,7 @@ const volume = (row, fallback = null) => storageVolumeView(row, fallback);
         <el-tab-pane label="订单概览" name="overview">
           <div class="drawer-section-stack">
             <el-descriptions :column="2" border>
-              <el-descriptions-item label="订单号">{{ order.orderCode || order.sourceOrderId }}</el-descriptions-item>
+              <el-descriptions-item label="订单号">{{ order.orderCode || '—' }}</el-descriptions-item>
               <el-descriptions-item label="患者">{{ jobOrderPatientName(order) }}</el-descriptions-item>
               <el-descriptions-item label="创建时间">{{ formatJobOrderCreatedAt(order.orderCreatedAt) }}</el-descriptions-item>
               <el-descriptions-item label="业务状态"><status-badge :value="business(order).statusName || order.sourceStatus" /></el-descriptions-item>
@@ -77,7 +73,7 @@ const volume = (row, fallback = null) => storageVolumeView(row, fallback);
               <dl class="storage-evidence">
                 <div><dt>存储卷</dt><dd>{{ volume(order, order.storageVolumeId || order.sourceStorageVolumeId).name }}</dd></div>
                 <div v-if="volume(order).historical"><dt>任务时</dt><dd>{{ volume(order).historical }}</dd></div>
-                <div><dt>相对位置</dt><dd>{{ order.storageKey || order.sourceStorageKey || '-' }}</dd></div>
+                <div><dt>相对位置</dt><dd>{{ jobStorageLocation(order) }}</dd></div>
               </dl>
             </section>
 
@@ -95,9 +91,9 @@ const volume = (row, fallback = null) => storageVolumeView(row, fallback);
 
         <el-tab-pane label="文件明细" name="files">
           <el-table v-loading="fileLoading" :data="files" stripe border empty-text="该历史任务未记录文件级上传明细">
-            <el-table-column label="文件名" min-width="220" show-overflow-tooltip><template #default="{ row }">{{ displayFileName(row) }}</template></el-table-column>
+            <el-table-column label="文件名" min-width="220" show-overflow-tooltip><template #default="{ row }">{{ jobFileOriginalFilename(row) }}</template></el-table-column>
             <el-table-column prop="assetIdentity" label="资产 ID" min-width="170" show-overflow-tooltip />
-            <el-table-column label="源存储卷 / 相对位置" min-width="260"><template #default="{ row }"><div>{{ volume(row, row.storageVolumeId).name }}<span v-if="volume(row).current"> · 当前 {{ volume(row).current }}</span></div><small v-if="volume(row).historical" class="muted">{{ volume(row).historical }}</small><small v-if="row.storageKey" class="storage-key">{{ row.storageKey }}</small></template></el-table-column>
+            <el-table-column label="源存储卷 / 相对位置" min-width="260"><template #default="{ row }"><div>{{ volume(row, row.storageVolumeId).name }}<span v-if="volume(row).current"> · 当前 {{ volume(row).current }}</span></div><small v-if="volume(row).historical" class="muted">{{ volume(row).historical }}</small><small class="storage-key">{{ jobStorageLocation(row) }}</small></template></el-table-column>
             <el-table-column label="文件容量" width="130"><template #default="{ row }">{{ bytes(row.bytesTotal) }}</template></el-table-column>
             <el-table-column label="已上传" width="130"><template #default="{ row }">{{ bytes(row.bytesDone) }}</template></el-table-column>
             <el-table-column label="上传状态" width="120"><template #default="{ row }"><status-badge :value="row.status" /></template></el-table-column>

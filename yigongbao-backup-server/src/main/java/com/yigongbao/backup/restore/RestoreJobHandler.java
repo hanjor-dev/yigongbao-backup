@@ -1,5 +1,6 @@
 package com.yigongbao.backup.restore;
 
+import com.yigongbao.backup.order.SnapshotDisplay;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yigongbao.backup.admin.AdminRestoreController;
@@ -87,14 +88,14 @@ public class RestoreJobHandler implements JobHandler {
         // 先固化整批订单及其业务快照，即使任务在首个订单前取消或异常，管理页也能展示完整待恢复范围。
         context.initializeOrders(targets.stream().map(OrderSnapshotEntity::getSourceOrderId).toList());
         for (OrderSnapshotEntity snapshot : targets) {
-            context.orderMetadata(snapshot.getSourceOrderId(), snapshot.getId(), snapshot.getOrderCode(),
+            context.orderMetadata(snapshot.getSourceOrderId(), snapshot.getId(), SnapshotDisplay.code(snapshot),
                     snapshot.getOrderCreatedAt() == null ? null : snapshot.getOrderCreatedAt().toString(),
                     snapshot.getStatusName() == null ? snapshot.getSourceStatus() : snapshot.getStatusName(),
                     businessSnapshot(snapshot));
         }
         List<Map<String, Object>> targetOrders = targets.stream().map(snapshot -> Map.<String, Object>of(
                 "orderId", snapshot.getSourceOrderId(), "snapshotId", snapshot.getId(),
-                "orderNo", snapshot.getOrderCode() == null ? "-" : snapshot.getOrderCode(),
+                "orderNo", java.util.Objects.toString(SnapshotDisplay.code(snapshot), "-"),
                 "createdAt", snapshot.getOrderCreatedAt() == null ? "-" : snapshot.getOrderCreatedAt().toString()))
                 .toList();
         context.taskInfo("RESTORE_TARGETS_CONFIRMED", "任务领取", "恢复任务目标范围已确认｜订单数=" + targets.size()
@@ -160,7 +161,7 @@ public class RestoreJobHandler implements JobHandler {
                 context.orderInfo(snapshot.getSourceOrderId(), "ORDER_PACKAGE_INSPECTED", "订单开始",
                         "订单恢复文件清单已读取｜文件数=" + inventory.assets().size() + "｜清单版本="
                                 + (inventory.manifestRevision() == null ? "历史包" : inventory.manifestRevision()),
-                        Map.of("orderNo", snapshot.getOrderCode() == null ? "-" : snapshot.getOrderCode(),
+                        Map.of("orderNo", java.util.Objects.toString(SnapshotDisplay.code(snapshot), "-"),
                                 "archivePath", path.getFileName().toString(), "archiveBytes", Files.size(path),
                                 "manifestRevision", inventory.manifestRevision() == null ? "" : inventory.manifestRevision(),
                                 "files", packageAssets));
@@ -174,7 +175,7 @@ public class RestoreJobHandler implements JobHandler {
                     context.orderCompleted("SKIPPED");
                     context.orderInfo(snapshot.getSourceOrderId(), "ORDER_RESTORE_SKIPPED_NO_ASSETS", "订单跳过",
                             "订单备份包不含关联文件，无需线上恢复", Map.of(
-                                    "orderNo", snapshot.getOrderCode() == null ? "-" : snapshot.getOrderCode(),
+                                    "orderNo", java.util.Objects.toString(SnapshotDisplay.code(snapshot), "-"),
                                     "archiveBytes", Files.size(path), "reason", "NO_RESTORABLE_ASSETS"));
                     log.info("线上恢复跳过｜任务ID={}｜订单ID={}｜订单号={}｜原因=备份包不含关联文件",
                             job.getId(), snapshot.getSourceOrderId(), snapshot.getOrderCode());
@@ -243,7 +244,7 @@ public class RestoreJobHandler implements JobHandler {
                     skippedOrderIds.add(snapshot.getSourceOrderId());
                     context.orderInfo(snapshot.getSourceOrderId(), "ORDER_RESTORE_SKIPPED_DELETED", "订单跳过",
                             "线上订单已删除，按策略跳过恢复", Map.of(
-                                    "orderNo", snapshot.getOrderCode() == null ? "-" : snapshot.getOrderCode(),
+                                    "orderNo", java.util.Objects.toString(SnapshotDisplay.code(snapshot), "-"),
                                     "reason", "REMOTE_ORDER_DELETED"));
                     context.safePoint("RESTORE_ORDER_COMPLETED", done);
                     continue;
@@ -258,7 +259,7 @@ public class RestoreJobHandler implements JobHandler {
                                 "fileCount", inventory.assets().size(), "archiveBytes", Files.size(path)));
                 context.orderInfo(snapshot.getSourceOrderId(), "ORDER_RESTORE_SUCCEEDED", "订单完成",
                         "订单恢复成功｜文件数=" + inventory.assets().size(),
-                        Map.of("orderNo", snapshot.getOrderCode() == null ? "-" : snapshot.getOrderCode(),
+                        Map.of("orderNo", java.util.Objects.toString(SnapshotDisplay.code(snapshot), "-"),
                                 "fileCount", inventory.assets().size(), "archiveBytes", Files.size(path)));
                 log.info("线上恢复订单完成｜任务ID={}｜订单ID={}", job.getId(), snapshot.getSourceOrderId());
             } catch (Exception failure) {
@@ -399,15 +400,14 @@ public class RestoreJobHandler implements JobHandler {
 
     /** 控制台正文展示订单号；完整结构化订单清单已记录到任务日志详情。 */
     private static String orderCodes(List<OrderSnapshotEntity> snapshots) {
-        String joined = snapshots.stream().map(snapshot -> snapshot.getOrderCode() == null ? String.valueOf(snapshot.getSourceOrderId()) : snapshot.getOrderCode())
+        String joined = snapshots.stream().map(snapshot -> java.util.Objects.toString(SnapshotDisplay.code(snapshot), "-"))
                 .collect(java.util.stream.Collectors.joining("、"));
         return joined.length() <= 1000 ? joined : joined.substring(0, 1000) + "…（完整清单见日志详情）";
     }
 
     /** 任务级摘要在订单编号缺失时回退源订单 ID，保证管理员可定位目标。 */
     private static String safeOrderCode(OrderSnapshotEntity snapshot) {
-        return snapshot.getOrderCode() == null || snapshot.getOrderCode().isBlank()
-                ? String.valueOf(snapshot.getSourceOrderId()) : snapshot.getOrderCode();
+        return java.util.Objects.toString(SnapshotDisplay.code(snapshot), "-");
     }
 
     /** 日志内容不得包含预签名 URL、认证参数等敏感远端值。 */

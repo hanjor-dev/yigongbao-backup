@@ -59,4 +59,28 @@ class AdminJobControllerTest {
         verify(jobs).listFiles(99L, 75L, 2L, 50L);
         verify(jobs, never()).listFiles(99L);
     }
+
+    @Test void retryReturnsOnlyTaskIdentityAndStateWithoutTheFrozenPayload() {
+        var coordinator = mock(PersistentJobCoordinator.class);
+        var result = new com.yigongbao.backup.job.JobEntity();
+        result.setId(87L);
+        result.setJobNo("J-87");
+        result.setJobType("SUPPLEMENT_UPLOAD");
+        result.setStatus("CREATED");
+        result.setConfigSnapshotJson("{\"originalFilename\":\"REAL-42.stl\"}");
+        when(coordinator.retry(7L, 9L)).thenReturn(result);
+        var mapper = new ObjectMapper();
+        var controller = new AdminJobController(mock(PersistentJobService.class), coordinator,
+                mapper, mock(BackupJobCreationService.class), mock(VolumeArchiveService.class));
+        try (var auth = mockStatic(StpUtil.class)) {
+            auth.when(StpUtil::getLoginIdAsLong).thenReturn(9L);
+            var json = mapper.valueToTree(controller.retry(7L, null).data());
+            assertThat(json.properties()).extracting(java.util.Map.Entry::getKey)
+                    .containsExactlyInAnyOrder("id", "jobNo", "status");
+            assertThat(json.path("id").asLong()).isEqualTo(87L);
+            assertThat(json.path("status").asText()).isEqualTo("CREATED");
+        }
+        assertThat(result.getConfigSnapshotJson()).contains("REAL-42");
+    }
+
 }

@@ -72,7 +72,8 @@ public class OrderStorageLocationService {
                 null, null, null, null, null, null, null, null, "ABSENT", "ABSENT", null);
     }
 
-    public record LocationView(Long storageVolumeId, String storageVolumeName, String storageTier, String storageKey,
+    public record LocationView(Long storageVolumeId, String storageVolumeName, String storageTier,
+                               @com.fasterxml.jackson.annotation.JsonIgnore String storageKey,
                                String mountStatus, boolean accessible, String unavailableReason, String adminStatus,
                                String operationStatus, String archiveNote, String offlineLabelNote, String physicalLocation,
                                java.time.LocalDateTime orderCreatedFrom, java.time.LocalDateTime orderCreatedTo,

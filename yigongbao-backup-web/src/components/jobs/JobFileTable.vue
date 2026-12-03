@@ -1,6 +1,6 @@
 <script setup>
 import { jobEvidencePresentation, storageVolumeView } from '../../taskCenter.js';
-import { jobFileOrderCode, jobFileOriginalFilename } from '../../jobDetailState.js';
+import { jobStorageLocation, jobFileOrderCode, jobFileOriginalFilename } from '../../jobDetailState.js';
 import { workflowLabel } from '../StatusBadge.js';
 
 defineProps({
@@ -46,7 +46,7 @@ const changeSize = (value) => emit('size-change', value);
         <template #default="{ row }">
           <div class="volume-line"><strong>{{ volume(row).name }}</strong><span v-if="volume(row).current">当前：{{ volume(row).current }}</span></div>
           <small v-if="volume(row).historical" class="table-muted">任务时：{{ volume(row).historical }}</small>
-          <small v-if="row.storageKey" class="storage-key">{{ row.storageKey }}</small>
+          <small class="storage-key">{{ jobStorageLocation(row) }}</small>
         </template>
       </el-table-column>
       <el-table-column v-if="!compactIdentity" label="状态" width="118"><template #default="{ row }"><status-badge :value="row.status" /></template></el-table-column>

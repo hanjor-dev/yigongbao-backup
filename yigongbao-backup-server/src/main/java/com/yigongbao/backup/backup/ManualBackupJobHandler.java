@@ -1,5 +1,6 @@
 package com.yigongbao.backup.backup;
 
+import com.yigongbao.backup.order.SnapshotDisplay;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yigongbao.backup.job.JobEntity;
 import com.yigongbao.backup.job.JobExecutionContext;
@@ -418,29 +419,29 @@ public class ManualBackupJobHandler implements JobHandler {
                 : manifestsClient.fetch(String.valueOf(orderId));
         long sourceBytes = manifest.assets().stream().mapToLong(BackupManifest.Asset::size).sum();
         log.info("读取线上订单清单完成｜任务ID={}｜订单ID={}｜订单号={}｜医院={}｜文件数量={}｜源文件总容量（压缩前）={}｜清单版本={}",
-                job.getId(), orderId, businessValue(manifest, "orderCode", "publicOrderCode"),
+                job.getId(), orderId, businessValue(manifest, "publicOrderCode"),
                 businessValue(manifest, "hospitalName"), manifest.assets().size(),
                 BusinessLogFormatter.bytes(sourceBytes), BusinessLogFormatter.shortHash(manifest.manifestRevision()));
         // 真实模式也固化 Manifest 的源文件规模，任务统计中的“压缩前”容量才不会显示为 0。
         context.orderSimulationMetadata(manifest.assets().size(), sourceBytes, null);
         context.orderInfo(orderId, "BACKUP_MANIFEST_RECEIVED", "订单清单",
-                "线上订单清单读取完成｜订单号=" + businessValue(manifest, "orderNo", "orderCode", "publicOrderCode", "code")
+                "线上订单清单读取完成｜订单号=" + businessValue(manifest, "publicOrderCode")
                         + "｜文件数=" + manifest.assets().size() + "｜源文件总容量=" + BusinessLogFormatter.bytes(sourceBytes),
                 manifestDetails(manifest, sourceBytes));
         // 候选扫描阶段只有线上订单 ID；订单号必须在清单读取后才能可靠获得，因此同步补充任务级目标订单识别日志。
         context.taskInfo("BACKUP_TARGET_ORDER_IDENTIFIED", "订单清单",
-                "已识别任务目标订单｜订单ID=" + orderId + "｜订单号=" + businessValue(manifest, "orderNo", "orderCode", "publicOrderCode", "code"),
-                java.util.Map.of("sourceOrderId", orderId, "orderNo", businessValue(manifest, "orderNo", "orderCode", "publicOrderCode", "code")));
+                "已识别任务目标订单｜订单ID=" + orderId + "｜订单号=" + businessValue(manifest, "publicOrderCode"),
+                java.util.Map.of("sourceOrderId", orderId, "orderNo", businessValue(manifest, "publicOrderCode")));
         if (executionMode == BackupExecutionMode.METADATA_SIMULATION) {
             long targetStorageVolumeId = requireTargetVolume(job);
             MetadataSimulationArtifactWriter writer = new MetadataSimulationArtifactWriter(
                     resolveSimulationRoot(simulationRoot), store, targetStorageVolumeId, mapper);
-            String orderNo = businessValue(manifest, "orderNo", "orderCode", "publicOrderCode", "code");
+            String orderNo = businessValue(manifest, "publicOrderCode");
             // Manifest 已成功获取后立即固化业务快照与预计规模；即使本地制品生成失败，详情页仍可定位具体订单。
             context.orderMetadata(orderId, null, orderNo, manifest.orderCreatedAt(),
                     businessValue(manifest, "status", "statusCode"), json(manifest.order()));
             SimulationArtifactResult result = writer.write(job.getId(), job.getJobNo(), backupDate,
-                    orderId, orderNo, manifest);
+                    orderId, businessValue(manifest, "orderNo", "orderCode", "publicOrderCode", "code"), manifest);
             // 旧单根目录构造器仍保留旧方法签名，避免历史测试/迁移任务意外写入哨兵卷号。
             com.yigongbao.backup.order.OrderSnapshotEntity snapshot = isLegacyStore()
                     ? backupEvidence.saveSimulation(orderId, manifest, result.packageResult())
@@ -457,7 +458,7 @@ public class ManualBackupJobHandler implements JobHandler {
                             result.storageKey() + "!/" + (entry == null ? "files/" + asset.assetId() : entry), null);
                 }
             }
-            context.orderMetadata(orderId, snapshot.getId(), snapshot.getOrderCode(),
+            context.orderMetadata(orderId, snapshot.getId(), SnapshotDisplay.code(snapshot),
                     snapshot.getOrderCreatedAt() == null ? null : snapshot.getOrderCreatedAt().toString(),
                     snapshot.getSourceStatus(), json(manifest.order()));
             context.orderCompleted("SIMULATED");
@@ -482,6 +483,7 @@ public class ManualBackupJobHandler implements JobHandler {
         OrderBackupPipeline.Result generatedPackage = null;
         boolean stagePersisted = false;
         try {
+            final BackupManifest downloadManifest = manifest;
             OrderBackupPipeline.Result result = new OrderBackupPipeline(manifestsClient, cos, store, mapper)
                     .backupWithResult(String.valueOf(orderId), manifest, backupDate,
                             businessValue(manifest, "orderNo", "orderCode", "publicOrderCode", "code"),
@@ -492,12 +494,12 @@ public class ManualBackupJobHandler implements JobHandler {
                                     BusinessLogFormatter.bytes(asset.size()));
                             context.fileStarted(orderId, asset.assetId(), "BACKUP_DOWNLOAD", asset.size());
                             context.orderInfo(orderId, "BACKUP_FILE_DOWNLOAD_STARTED", "文件下载",
-                                    "开始下载文件｜文件名=" + safeText(asset.fileName()) + "｜容量=" + BusinessLogFormatter.bytes(asset.size()), assetDetails(asset));
+                                    "开始下载文件｜文件名=" + safeText(displayFilename(downloadManifest, asset)) + "｜容量=" + BusinessLogFormatter.bytes(asset.size()), assetDetails(downloadManifest, asset));
                         }
                         @Override public void succeeded(BackupManifest.Asset asset) {
                             context.fileSucceeded(orderId, asset.assetId(), "BACKUP_DOWNLOAD", asset.size());
                             context.orderInfo(orderId, "BACKUP_FILE_DOWNLOAD_SUCCEEDED", "文件下载",
-                                    "文件下载完成｜文件名=" + safeText(asset.fileName()) + "｜容量=" + BusinessLogFormatter.bytes(asset.size()), assetDetails(asset));
+                                    "文件下载完成｜文件名=" + safeText(displayFilename(downloadManifest, asset)) + "｜容量=" + BusinessLogFormatter.bytes(asset.size()), assetDetails(downloadManifest, asset));
                             log.info("任务文件处理成功｜任务ID={}｜订单ID={}｜文件ID={}｜文件容量={}",
                                     job.getId(), orderId, asset.assetId(),
                                     BusinessLogFormatter.bytes(asset.size()));
@@ -513,7 +515,7 @@ public class ManualBackupJobHandler implements JobHandler {
                             failedAssets.add(asset.assetId());
                             context.fileFailed(orderId, asset.assetId(), "BACKUP_DOWNLOAD", failure);
                             context.orderError(orderId, "BACKUP_FILE_DOWNLOAD_FAILED", "文件下载",
-                                    "文件下载失败｜文件名=" + safeText(asset.fileName()) + "｜异常原因=" + safe(failure), failureDetails(failure, null));
+                                    "文件下载失败｜文件名=" + safeText(displayFilename(downloadManifest, asset)) + "｜异常原因=" + safe(failure), failureDetails(failure, null));
                             log.warn("任务文件处理失败｜任务ID={}｜订单ID={}｜文件ID={}｜异常类型={}｜异常原因={}",
                                     job.getId(), orderId, asset.assetId(), failure.getClass().getSimpleName(), safe(failure));
                         }
@@ -600,19 +602,19 @@ public class ManualBackupJobHandler implements JobHandler {
             backupStages.markReceiptAccepted(stage.getId());
             stage.setStageStatus(BackupStageService.RECEIPT_ACCEPTED);
             log.info("订单线上备份回执提交完成｜任务ID={}｜订单ID={}｜订单号={}｜清单版本={}｜回执版本=1",
-                    job.getId(), orderId, businessValue(manifest, "orderNo", "orderCode", "publicOrderCode", "code"),
+                    job.getId(), orderId, businessValue(manifest, "publicOrderCode"),
                     BusinessLogFormatter.shortHash(manifest.manifestRevision()));
         }
         // 回执已接受后的崩溃恢复也必须重新校验物理包，禁止发布被覆盖或损坏的制品。
         verifyStageArtifact(stage);
         com.yigongbao.backup.order.OrderSnapshotEntity snapshot = backupStages.publish(stage.getId());
         context.orderMetadata(orderId, snapshot.getId(),
-                businessValue(manifest, "orderNo", "orderCode", "publicOrderCode", "code"),
+                businessValue(manifest, "publicOrderCode"),
                 manifest.orderCreatedAt(), businessValue(manifest, "status", "statusCode"), json(manifest.order()));
         context.orderSucceeded();
         context.orderInfo(orderId, "BACKUP_ORDER_SUCCEEDED", "订单结束",
                 "订单热备完成并发布为可用", java.util.Map.of("snapshotId", snapshot.getId(),
-                        "orderNo", businessValue(manifest, "orderNo", "orderCode", "publicOrderCode", "code")));
+                        "orderNo", businessValue(manifest, "publicOrderCode")));
         log.info("订单热备快照已发布｜任务ID={}｜订单ID={}｜快照ID={}｜热备状态=AVAILABLE（可用）",
                 job.getId(), orderId, snapshot.getId());
         return new PublishedStage(snapshot, manifest, result);
@@ -647,7 +649,7 @@ public class ManualBackupJobHandler implements JobHandler {
         }
         com.yigongbao.backup.order.OrderSnapshotEntity snapshot = backupStages.requirePublishedSnapshot(available);
         snapshot.setOrderCode(businessValue(publishedManifest, "orderNo", "orderCode", "publicOrderCode", "code"));
-        context.orderMetadata(orderId, snapshot.getId(), snapshot.getOrderCode(),
+        context.orderMetadata(orderId, snapshot.getId(), SnapshotDisplay.code(snapshot),
                 publishedManifest.orderCreatedAt(), businessValue(publishedManifest, "status", "statusCode"),
                 json(publishedManifest.order()));
         context.orderSucceeded();
@@ -952,13 +954,19 @@ public class ManualBackupJobHandler implements JobHandler {
     }
 
     private static java.util.Map<String, Object> manifestDetails(BackupManifest manifest, long sourceBytes) {
-        java.util.List<java.util.Map<String, Object>> assets = manifest.assets().stream().map(ManualBackupJobHandler::assetDetails).toList();
-        return java.util.Map.of("orderNo", businessValue(manifest, "orderNo", "orderCode", "publicOrderCode", "code"),
+        java.util.List<java.util.Map<String, Object>> assets = manifest.assets().stream().map(asset -> assetDetails(manifest, asset)).toList();
+        return java.util.Map.of("orderNo", businessValue(manifest, "publicOrderCode"),
                 "manifestRevision", safeText(manifest.manifestRevision()), "assetCount", manifest.assets().size(), "sourceBytes", sourceBytes, "assets", assets);
     }
 
-    private static java.util.Map<String, Object> assetDetails(BackupManifest.Asset asset) {
-        return java.util.Map.of("assetId", safeText(asset.assetId()), "fileName", safeText(asset.fileName()),
+    private static String displayFilename(BackupManifest manifest, BackupManifest.Asset asset) {
+        String real = businessValue(manifest, "orderCode", "orderNo");
+        return SnapshotDisplay.text(asset.fileName(), "-".equals(real) ? null : real,
+                businessValue(manifest, "publicOrderCode"));
+    }
+
+    private static java.util.Map<String, Object> assetDetails(BackupManifest manifest, BackupManifest.Asset asset) {
+        return java.util.Map.of("assetId", safeText(asset.assetId()), "fileName", safeText(displayFilename(manifest, asset)),
                 "fileType", safeText(asset.type()), "size", asset.size(), "relationKinds", asset.relations() == null ? java.util.List.of() : asset.relations().stream().map(r -> safeText(String.valueOf(r.getOrDefault("kind", r.getOrDefault("type", "-"))))).toList());
     }
 

@@ -48,7 +48,7 @@ public class DownloadTicketController {
         OrderPackageEntity pkg = packages.selectOne(Wrappers.<OrderPackageEntity>lambdaQuery()
                 .eq(OrderPackageEntity::getSnapshotId, snapshotId).eq(OrderPackageEntity::getStatus, "AVAILABLE").last("limit 1"));
         if (pkg == null) throw new IllegalArgumentException("订单不存在可下载压缩包");
-        String name = (snapshot.getOrderCode() == null ? snapshot.getSourceOrderId() : snapshot.getOrderCode()) + ".zip";
+        String name = orderFilename(snapshot);
         return issued(request, "ORDER_PACKAGE", pkg.getId(), name);
     }
 
@@ -57,7 +57,9 @@ public class DownloadTicketController {
                                                        HttpServletRequest request) throws IOException {
         StpUtil.checkLogin();
         BkSupplementFileEntity file = supplements.requireForSnapshot(snapshotId, fileId);
-        return issued(request, "SUPPLEMENT_FILE", file.getId(), file.getOriginalFilename());
+        OrderSnapshotEntity snapshot = snapshots.selectById(snapshotId);
+        String name = supplementFilename(snapshot, file);
+        return issued(request, "SUPPLEMENT_FILE", file.getId(), name);
     }
 
     private ApiResponse<TicketResponse> issued(HttpServletRequest request, String type, long artifactId, String name) {
@@ -80,11 +82,11 @@ public class DownloadTicketController {
             var replica = lease.replica();
             Path path = store.resolve(replica.storageVolumeId(), replica.storageKey());
             if (!Files.isRegularFile(path)) throw new NoSuchFileException(path.toString());
-            String expected = expectedSha256(ticket);
+            DownloadMetadata artifact = metadata(ticket);
             channel = FileChannel.open(path, StandardOpenOption.READ);
             long size = channel.size();
             try {
-                verifySha256(channel, expected);
+                verifySha256(channel, artifact.sha256());
                 lease.heartbeat();
                 channel.position(0L);
             } catch (RuntimeException | IOException failure) {
@@ -100,7 +102,7 @@ public class DownloadTicketController {
             lease = null;
             return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM).contentLength(size)
                     .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
-                            .filename(ticket.getDownloadName(), StandardCharsets.UTF_8).build().toString())
+                            .filename(artifact.filename(), StandardCharsets.UTF_8).build().toString())
                     .header(HttpHeaders.CACHE_CONTROL, "no-store")
                     .body(new InputStreamResource(input));
         } catch (StorageVolumeUnavailableException failure) {
@@ -122,16 +124,29 @@ public class DownloadTicketController {
         }
     }
 
-    private String expectedSha256(DownloadTicketEntity ticket) throws NoSuchFileException {
+    private static String orderFilename(OrderSnapshotEntity snapshot) {
+        return java.util.Objects.toString(SnapshotDisplay.code(snapshot), "订单") + ".zip";
+    }
+
+    private static String supplementFilename(OrderSnapshotEntity snapshot, BkSupplementFileEntity file) {
+        String real = SnapshotDisplay.realCode(snapshot);
+        String name = file.getOriginalFilename();
+        if (real == null || real.isBlank() || name == null || name.isBlank()) return "补传文件";
+        return SnapshotDisplay.text(name, real, SnapshotDisplay.code(snapshot));
+    }
+
+    private record DownloadMetadata(String sha256, String filename) { }
+
+    private DownloadMetadata metadata(DownloadTicketEntity ticket) throws NoSuchFileException {
         if ("ORDER_PACKAGE".equals(ticket.getArtifactType())) {
             OrderPackageEntity pkg = packages.selectById(ticket.getArtifactId());
             if (pkg == null) throw new NoSuchFileException(String.valueOf(ticket.getArtifactId()));
-            return pkg.getPackageSha256();
+            return new DownloadMetadata(pkg.getPackageSha256(), orderFilename(snapshots.selectById(pkg.getSnapshotId())));
         }
         if ("SUPPLEMENT_FILE".equals(ticket.getArtifactType())) {
             BkSupplementFileEntity file = supplements.findById(ticket.getArtifactId());
             if (file == null) throw new NoSuchFileException(String.valueOf(ticket.getArtifactId()));
-            return file.getSha256();
+            return new DownloadMetadata(file.getSha256(), supplementFilename(snapshots.selectById(file.getSnapshotId()), file));
         }
         throw new IllegalArgumentException("不支持的下载对象类型");
     }

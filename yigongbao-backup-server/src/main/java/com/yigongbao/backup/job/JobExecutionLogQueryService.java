@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import org.springframework.beans.BeanUtils;
 
 /** 管理端任务执行日志的受控分页读取服务。 */
 @Service
@@ -26,7 +27,7 @@ public class JobExecutionLogQueryService {
                         .eq(sourceOrderId != null, JobExecutionLogEntity::getSourceOrderId, sourceOrderId)
                         .orderByAsc(JobExecutionLogEntity::getOccurredAt)
                         .orderByAsc(JobExecutionLogEntity::getId));
-        return new LogPage(page.getRecords(), page.getTotal(), page.getCurrent(), page.getSize(), page.getPages());
+        return displayPage(jobId, page);
     }
 
     /** 仅读取任务自身事件，不把每个文件的订单日志混入默认任务控制台。 */
@@ -40,7 +41,22 @@ public class JobExecutionLogQueryService {
                         .isNull(JobExecutionLogEntity::getSourceOrderId)
                         .orderByAsc(JobExecutionLogEntity::getOccurredAt)
                         .orderByAsc(JobExecutionLogEntity::getId));
-        return new LogPage(page.getRecords(), page.getTotal(), page.getCurrent(), page.getSize(), page.getPages());
+        return displayPage(jobId, page);
+    }
+
+    private LogPage displayPage(long jobId, Page<JobExecutionLogEntity> page) {
+        List<JobExecutionLogEntity> records = page.getRecords();
+        if (!records.isEmpty()) {
+            var orders = mapper.displayOrders(jobId);
+            var projection = new JobDisplayMessages(orders);
+            records = records.stream().map(event -> {
+                JobExecutionLogEntity display = new JobExecutionLogEntity();
+                BeanUtils.copyProperties(event, display);
+                projection.projectEvent(display);
+                return display;
+            }).toList();
+        }
+        return new LogPage(records, page.getTotal(), page.getCurrent(), page.getSize(), page.getPages());
     }
 
     /** 管理页通用的日志分页响应。 */
